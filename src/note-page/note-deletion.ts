@@ -1,5 +1,6 @@
 import { messageOf } from "../views/dialogs/message-of";
 import { SecondPress } from "../views/dialogs/second-press";
+import type { NoteTexts } from "../campaign/reading/note-texts";
 import type { NoteDrafts } from "../note-editing/note-drafts";
 import type { NoteTrash } from "../note-editing/note-trash";
 import { PendingWork } from "../views/pending/pending-work";
@@ -12,16 +13,20 @@ import type { NoteRef } from "../host/notes/note-ref";
 
 const DELETE = "Delete note";
 const DELETE_ARMED = "Press again to delete";
+const DELETE_ARMED_FOR_GOOD = "Press again to delete for good";
 const DELETED = "Note deleted.";
+const DELETED_FOR_GOOD = "Note deleted for good.";
 
 export interface DeletionNeeds {
   trash: NoteTrash;
   drafts: NoteDrafts;
+  texts: NoteTexts;
 }
 
 export interface DeletionAbout {
   path: string;
   loaded(): string | null;
+  hold(held: boolean): void;
 }
 
 export class NoteDeletion {
@@ -29,7 +34,7 @@ export class NoteDeletion {
   private readonly message = new KeptHandle();
   private readonly press: SecondPress;
   private readonly work = new PendingWork();
-  private stop: (() => void) | null = null;
+  private readonly stops: (() => void)[] = [];
   private file: NoteRef | null = null;
   private running = false;
   private gone = false;
@@ -53,50 +58,67 @@ export class NoteDeletion {
 
   start(): void {
     this.file = this.needs.trash.fileAt(this.about.path);
-    this.stop = this.needs.drafts.subscribe((path) => this.savingMaybeChanged(path));
+    this.stops.push(
+      this.needs.drafts.subscribe((path) => this.savingMaybeChanged(path)),
+      this.needs.texts.onGone((path) => this.goneMaybe(path)),
+    );
     this.refresh();
   }
 
   close(): void {
     this.press.stop();
-    if (this.stop !== null) this.stop();
-    this.stop = null;
+    for (const stop of this.stops) stop();
+    this.stops.length = 0;
   }
 
   settled(): Promise<void> {
     return this.work.settled();
   }
 
-  private savingMaybeChanged(path: string): void {
-    if (path === this.about.path) this.refresh();
-  }
-
-  private refresh(): void {
+  refresh(): void {
     const saving = this.needs.drafts.isSaving(this.about.path);
-    const disabled = saving || this.running || this.gone || this.file === null;
+    const notLoaded = this.about.loaded() === null;
+    const disabled = saving || this.running || this.gone || this.file === null || notLoaded;
     if (disabled) this.press.stop();
     this.button.setDisabled(disabled);
   }
 
+  private savingMaybeChanged(path: string): void {
+    if (path === this.about.path) this.refresh();
+  }
+
+  private goneMaybe(path: string): void {
+    if (path !== this.about.path) return;
+    this.gone = true;
+    this.refresh();
+  }
+
   private showArmed(armed: boolean): void {
-    if (armed) this.button.setText(DELETE_ARMED);
-    else this.button.setText(DELETE);
+    if (!armed) this.button.setText(DELETE);
+    else if (this.needs.trash.forGood()) this.button.setText(DELETE_ARMED_FOR_GOOD);
+    else this.button.setText(DELETE_ARMED);
   }
 
   private async remove(): Promise<void> {
-    const loaded = this.about.loaded();
-    if (loaded === null || this.running || this.gone) return;
+    const forGood = this.needs.trash.forGood();
     this.message.setText("");
     this.running = true;
+    this.about.hold(true);
     this.refresh();
     try {
-      await this.needs.trash.trash({ path: this.about.path, file: this.file, loaded });
+      await this.needs.trash.trash({ path: this.about.path, file: this.file, loaded: this.about.loaded() });
       this.gone = true;
-      this.message.setText(DELETED);
+      this.message.setText(this.doneText(forGood));
     } catch (error) {
       this.message.setText(`Couldn't delete: ${messageOf(error)}`);
     }
     this.running = false;
+    this.about.hold(false);
     this.refresh();
+  }
+
+  private doneText(forGood: boolean): string {
+    if (forGood) return DELETED_FOR_GOOD;
+    return DELETED;
   }
 }

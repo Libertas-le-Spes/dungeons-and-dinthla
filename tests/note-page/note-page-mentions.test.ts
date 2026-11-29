@@ -43,7 +43,7 @@ async function open({ path, mentions }: Opened) {
     texts: notes.texts,
     drafts: new NoteDrafts(new Drafts({}, () => {})),
     saver: new NoteSaver(notes.store),
-    trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}) }),
+    trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}), throwsAwayForGood: () => false }),
     actions,
     mentionNotes: mentioned.notes, pauses: AT_ONCE_PAUSES,
     isCampaignNote: () => true,

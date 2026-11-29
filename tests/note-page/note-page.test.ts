@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { NoteDrafts } from "../../src/note-editing/note-drafts";
 import { LEFT_CAMPAIGN } from "../../src/note-page/left-campaign";
 import { CHANGED_ELSEWHERE, NOTE_GONE_HERE } from "../../src/note-editing/note-editing";
@@ -25,9 +25,10 @@ interface Setup {
   notes?: FakeNotes;
   inCampaign?: boolean;
   readHeld?: boolean;
+  forGood?: boolean;
 }
 
-async function openNote({ text = LOADED, drafts = new Drafts({}, () => {}), notes = new FakeNotes(OLD_MILL, text), inCampaign = true, readHeld = false }: Setup = {}) {
+async function openNote({ text = LOADED, drafts = new Drafts({}, () => {}), notes = new FakeNotes(OLD_MILL, text), inCampaign = true, readHeld = false, forGood = false }: Setup = {}) {
   const document = obsidianDocument();
   const root = document.createElement("div");
   document.body.append(root);
@@ -36,7 +37,7 @@ async function openNote({ text = LOADED, drafts = new Drafts({}, () => {}), note
   const isCampaignNote = vi.fn(() => inCampaign);
   const openInEditor = vi.fn();
   const throwAway = vi.fn(async () => {});
-  const trash = new NoteTrash(notes.store, { throwAway });
+  const trash = new NoteTrash(notes.store, { throwAway, throwsAwayForGood: () => forGood });
   const needs = { texts: notes.texts, drafts: noteDrafts, saver: new NoteSaver(notes.store), trash, actions, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote, openInEditor };
   const page = new NotePage(OLD_MILL, needs);
   new PageFrame(root, page, PLAIN_KIT).load();
@@ -76,7 +77,7 @@ describe("NotePage", () => {
     const root = document.createElement("div");
     document.body.append(root);
     const notes = new FakeNotes(path, LOADED);
-    const needs = { texts: notes.texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: new NoteSaver(notes.store), trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}) }), actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
+    const needs = { texts: notes.texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: new NoteSaver(notes.store), trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}), throwsAwayForGood: () => false }), actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
     const page = new NotePage(path, needs);
     new PageFrame(root, page, PLAIN_KIT).load();
     await page.editingSettled();
@@ -137,12 +138,15 @@ describe("NotePage", () => {
   });
 
   it("keeps what was typed in the box when the note is deleted", async () => {
-    const { deleteButton, type, box, settle } = await openNote();
+    const { deleteButton, type, box, notes, throwAway, settle, message } = await openNote();
+    throwAway.mockImplementation(async () => notes.deleteNote());
     type(TYPED);
     deleteButton.click();
     deleteButton.click();
     await settle();
+    expect(throwAway).toHaveBeenCalledOnce();
     expect(box.value).toBe(TYPED);
+    expect(message()).toBe(NOTE_GONE_HERE);
   });
 
   it("can't delete while a save runs", async () => {
@@ -157,6 +161,91 @@ describe("NotePage", () => {
   it("has nothing to delete while the note is gone from the start", async () => {
     const { deleteButton } = await openNote({ text: null });
     expect(deleteButton.disabled).toBe(true);
+  });
+
+  it("says it can't be taken back when Obsidian deletes files permanently", async () => {
+    const { deleteButton, throwAway, settle, deleteMessage } = await openNote({ forGood: true });
+    deleteButton.click();
+    expect(deleteButton.textContent).toBe("Press again to delete for good");
+    deleteButton.click();
+    await settle();
+    expect(throwAway).toHaveBeenCalledOnce();
+    expect(deleteMessage()).toBe("Note deleted for good.");
+  });
+
+  it("can't be pressed until the note's text has loaded", async () => {
+    const { deleteButton, page, notes, root } = await openNote({ readHeld: true });
+    expect(deleteButton.disabled).toBe(true);
+    deleteButton.click();
+    expect(deleteButton.textContent).toBe("Delete note");
+    expect(root.querySelector("textarea")!.value).toBe("");
+    expect(notes.process).not.toHaveBeenCalled();
+    await page.editingSettled();
+  });
+
+  it("stops the box saving while a delete runs, and lets it save again afterwards", async () => {
+    const { deleteButton, saveButton, type, press, notes, throwAway, settle, box } = await openNote();
+    let release = () => {};
+    throwAway.mockImplementation(() => new Promise<void>((resolve) => (release = resolve)));
+    type(TYPED);
+    deleteButton.click();
+    deleteButton.click();
+    expect(box.readOnly).toBe(true);
+    expect(saveButton.disabled).toBe(true);
+    expect(deleteButton.disabled).toBe(true);
+    await vi.waitFor(() => expect(throwAway).toHaveBeenCalledOnce());
+    press("Enter", { ctrlKey: true });
+    expect(notes.process).not.toHaveBeenCalled();
+    deleteButton.click();
+    expect(throwAway).toHaveBeenCalledOnce();
+    release();
+    await settle();
+    expect(box.readOnly).toBe(false);
+  });
+
+  it("can't be pressed once the note has been deleted elsewhere", async () => {
+    const { deleteButton, notes } = await openNote();
+    notes.deleteNote();
+    expect(deleteButton.disabled).toBe(true);
+  });
+
+  describe("with the delete confirmation timing", () => {
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("only asks again when the second press comes after four seconds", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { deleteButton, throwAway } = await openNote();
+      deleteButton.click();
+      vi.advanceTimersByTime(4001);
+      expect(deleteButton.textContent).toBe("Delete note");
+      deleteButton.click();
+      expect(throwAway).not.toHaveBeenCalled();
+      expect(deleteButton.textContent).toBe("Press again to delete");
+    });
+
+    it("forgets the first press and its timer when the page is closed", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { deleteButton, page } = await openNote();
+      deleteButton.click();
+      expect(vi.getTimerCount()).toBe(1);
+      page.closed();
+      expect(deleteButton.textContent).toBe("Delete note");
+      expect(vi.getTimerCount()).toBe(0);
+    });
+
+    it("forgets the first press when a save starts and finishes", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const { deleteButton, type, saveButton, settle, throwAway } = await openNote();
+      deleteButton.click();
+      type(TYPED);
+      saveButton.click();
+      await settle();
+      expect(deleteButton.textContent).toBe("Delete note");
+      deleteButton.click();
+      expect(throwAway).not.toHaveBeenCalled();
+    });
   });
 
   it("saves with Ctrl + Enter and Cmd + Enter, and not with Enter alone", async () => {
@@ -338,7 +427,7 @@ describe("NotePage", () => {
     vi.spyOn(drafts, "subscribe").mockReturnValue(stopHearingSaves);
     const { page, notes } = await openNote({ drafts });
     expect(notes.changedListeners.size).toBe(1);
-    expect(notes.goneListeners.size).toBe(1);
+    expect(notes.goneListeners.size).toBe(2);
     page.closed();
     expect(notes.changedListeners.size).toBe(0);
     expect(notes.goneListeners.size).toBe(0);

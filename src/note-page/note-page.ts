@@ -42,7 +42,7 @@ export class NotePage implements ShownPage {
   ) {
     this.links = new NoteLinks(path, needs.actions);
     this.editing = new NoteEditing(path, needs, this);
-    this.deletion = new NoteDeletion({ path, loaded: () => this.editing.loadedText }, needs);
+    this.deletion = new NoteDeletion({ path, loaded: () => this.editing.loadedText, hold: (held) => this.editing.hold(held) }, needs);
     if (!needs.isCampaignNote(path)) this.left = new LeftCampaign(this.openInEditor.bind(this));
   }
 
@@ -80,6 +80,7 @@ export class NotePage implements ShownPage {
   textShown(text: string, unsaved: boolean): void {
     if (this.left !== null) this.left.setUnsaved(unsaved);
     this.links.show(text);
+    this.deletion.refresh();
   }
 
   private openInEditor(): void {
