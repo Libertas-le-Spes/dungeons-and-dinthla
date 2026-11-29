@@ -203,6 +203,14 @@ describe("NotePage", () => {
     expect(box.readOnly).toBe(false);
   });
 
+  it("can't be pressed when a kept draft is shown for a note that isn't there", async () => {
+    const drafts = new Drafts({}, () => {});
+    new NoteDrafts(drafts).keep(OLD_MILL, { base: LOADED, text: TYPED });
+    const { deleteButton, box } = await openNote({ drafts, text: null });
+    expect(box.value).toBe(TYPED);
+    expect(deleteButton.disabled).toBe(true);
+  });
+
   it("can't be pressed once the note has been deleted elsewhere", async () => {
     const { deleteButton, notes } = await openNote();
     notes.deleteNote();
