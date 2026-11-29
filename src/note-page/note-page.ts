@@ -2,6 +2,8 @@ import { campaignOfReference } from "../campaign/paths/campaign-folders";
 import { MentionsPanel, type MentionActions } from "../characters/pages/mentions-panel";
 import type { MentionNotes } from "../characters/reading/mention-notes";
 import { placeReferenceKind } from "../kinds/place-reference-kind";
+import { NoteDeletion } from "./note-deletion";
+import type { NoteTrash } from "../note-editing/note-trash";
 import { LeftCampaign } from "./left-campaign";
 import { NoteEditing, type NoteEditingNeeds } from "../note-editing/note-editing";
 import { NoteLinks } from "./note-links";
@@ -18,6 +20,7 @@ export interface NotePageNeeds extends NoteEditingNeeds {
   actions: MentionActions;
   mentionNotes: MentionNotes;
   pauses: Pauses;
+  trash: NoteTrash;
   isCampaignNote(path: string): boolean;
   openInEditor(path: string): void;
 }
@@ -28,6 +31,7 @@ export class NotePage implements ShownPage {
   readonly cls = PAGE_CLASSES;
   private readonly links: NoteLinks;
   private readonly editing: NoteEditing;
+  private readonly deletion: NoteDeletion;
   private readonly left: LeftCampaign | null = null;
   private mentions: MentionsPanel | null = null;
   private readonly stops: (() => void)[] = [];
@@ -38,13 +42,14 @@ export class NotePage implements ShownPage {
   ) {
     this.links = new NoteLinks(path, needs.actions);
     this.editing = new NoteEditing(path, needs, this);
+    this.deletion = new NoteDeletion({ path, loaded: () => this.editing.loadedText }, needs);
     if (!needs.isCampaignNote(path)) this.left = new LeftCampaign(this.openInEditor.bind(this));
   }
 
   opened(view: PageView): void {
     const trees: ViewElement[] = [new Heading2({ cls: ["dd-title", "dd-note-title"], text: noteTitleOf(this.path, this.needs.mentionNotes.campaignFolders()) })];
     if (this.left !== null) trees.push(this.left.tree());
-    trees.push(new Section({ cls: ["dd-notes-panel", "dd-note-panel"] }, this.editing.trees()), this.links.tree());
+    trees.push(new Section({ cls: ["dd-notes-panel", "dd-note-panel"] }, this.editing.trees()), new Section({ cls: ["dd-note-panel", "dd-note-deletion"] }, this.deletion.trees()), this.links.tree());
     const file = this.mentionedFile();
     const place = new KeptHandle();
     if (file !== null) trees.push(new Section({ cls: ["dd-note-mentions"], bindings: [new HandleRequest(place)] }));
@@ -52,10 +57,12 @@ export class NotePage implements ShownPage {
     if (this.left !== null) this.left.setUnsaved(true);
     this.links.show("");
     this.editing.start();
+    this.deletion.start();
     if (file !== null) this.showMentions(place, file);
   }
 
   closed(): void {
+    this.deletion.close();
     this.editing.close();
     for (const stop of this.stops) stop();
     this.stops.length = 0;
@@ -67,6 +74,7 @@ export class NotePage implements ShownPage {
 
   async editingSettled(): Promise<void> {
     await this.editing.settled();
+    await this.deletion.settled();
   }
 
   textShown(text: string, unsaved: boolean): void {

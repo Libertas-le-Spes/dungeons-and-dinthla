@@ -6,6 +6,7 @@ import type { HostNotes } from "../../../host/host";
 import type { LookupOpeners } from "../../../kinds/lookup-openers";
 import type { LineOpeners } from "../../../session-notes/lines/line-opener-of";
 import type { NoteEditingNeeds } from "../../../note-editing/note-editing";
+import { NoteTrash } from "../../../note-editing/note-trash";
 import { NoteSaver } from "../../../note-editing/note-saver";
 import { AppendWriter } from "../../../session-notes/drafts/append-writer";
 import type { DraftKeeping } from "../../../session-notes/kept/draft-keeping";
@@ -37,6 +38,7 @@ export interface SessionNotesWiringNeeds {
 export interface SessionNotesWiring {
   notes: NotesNeeds;
   wholeText: NoteEditingNeeds;
+  noteTrash: NoteTrash;
 }
 
 export function sessionNotesWiring(needs: SessionNotesWiringNeeds, syntax: PropertiesSyntax): SessionNotesWiring {
@@ -62,5 +64,5 @@ export function sessionNotesWiring(needs: SessionNotesWiringNeeds, syntax: Prope
     startSession: () => needs.startSession(),
     wantedLines: needs.wantedLines,
   };
-  return { notes, wholeText };
+  return { notes, wholeText, noteTrash: new NoteTrash(host.store, host.keeping) };
 }

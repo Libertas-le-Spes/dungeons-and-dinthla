@@ -61,6 +61,10 @@ export class NoteEditing {
     return this.work.settled();
   }
 
+  get loadedText(): string | null {
+    return this.base;
+  }
+
   get unsaved(): boolean {
     if (this.base === null) return false;
     return this.box.text !== this.base;

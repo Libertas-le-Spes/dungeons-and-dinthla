@@ -4,6 +4,7 @@ import { LEFT_CAMPAIGN } from "../../src/note-page/left-campaign";
 import { CHANGED_ELSEWHERE, NOTE_GONE_HERE } from "../../src/note-editing/note-editing";
 import { NotePage } from "../../src/note-page/note-page";
 import { NoteSaver } from "../../src/note-editing/note-saver";
+import { NOTE_CHANGED_BEFORE_DELETE, NoteTrash } from "../../src/note-editing/note-trash";
 import { Drafts } from "../../src/session-notes/drafts/drafts";
 import { isShown, obsidianDocument } from "../stubs/obsidian-dom";
 import { BOM, FakeNotes } from "../note-editing/fake-notes";
@@ -34,7 +35,9 @@ async function openNote({ text = LOADED, drafts = new Drafts({}, () => {}), note
   const noteDrafts = new NoteDrafts(drafts);
   const isCampaignNote = vi.fn(() => inCampaign);
   const openInEditor = vi.fn();
-  const needs = { texts: notes.texts, drafts: noteDrafts, saver: new NoteSaver(notes.store), actions, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote, openInEditor };
+  const throwAway = vi.fn(async () => {});
+  const trash = new NoteTrash(notes.store, { throwAway });
+  const needs = { texts: notes.texts, drafts: noteDrafts, saver: new NoteSaver(notes.store), trash, actions, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote, openInEditor };
   const page = new NotePage(OLD_MILL, needs);
   new PageFrame(root, page, PLAIN_KIT).load();
   if (!readHeld) await page.editingSettled();
@@ -51,9 +54,11 @@ async function openNote({ text = LOADED, drafts = new Drafts({}, () => {}), note
   };
   const saveButton = root.querySelector<HTMLButtonElement>(".dd-save")!;
   const reloadButton = root.querySelector<HTMLButtonElement>(".dd-reload")!;
+  const deleteButton = root.querySelector<HTMLButtonElement>(".dd-delete-note")!;
+  const deleteMessage = () => root.querySelector(".dd-delete-message")!.textContent;
   const message = () => root.querySelector(".dd-save-message")!.textContent;
   const settle = page.editingSettled.bind(page);
-  return { root, page, box, notes, noteDrafts, drafts, actions, type, press, saveButton, reloadButton, message, settle, isCampaignNote, openInEditor };
+  return { root, page, box, notes, noteDrafts, drafts, actions, type, press, saveButton, reloadButton, deleteButton, deleteMessage, throwAway, message, settle, isCampaignNote, openInEditor };
 }
 
 describe("NotePage", () => {
@@ -71,7 +76,7 @@ describe("NotePage", () => {
     const root = document.createElement("div");
     document.body.append(root);
     const notes = new FakeNotes(path, LOADED);
-    const needs = { texts: notes.texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: new NoteSaver(notes.store), actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
+    const needs = { texts: notes.texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: new NoteSaver(notes.store), trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}) }), actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
     const page = new NotePage(path, needs);
     new PageFrame(root, page, PLAIN_KIT).load();
     await page.editingSettled();
@@ -96,6 +101,62 @@ describe("NotePage", () => {
     expect(box.value).toBe(TYPED);
     expect(saveButton.disabled).toBe(true);
     expect(noteDrafts.draftOf(OLD_MILL)).toBeNull();
+  });
+
+  it("deletes the note with a second press, after the first only asks", async () => {
+    const { deleteButton, throwAway, notes, settle, deleteMessage } = await openNote();
+    deleteButton.click();
+    expect(deleteButton.textContent).toBe("Press again to delete");
+    expect(throwAway).not.toHaveBeenCalled();
+    deleteButton.click();
+    await settle();
+    expect(throwAway).toHaveBeenCalledExactlyOnceWith(notes.store.note(OLD_MILL));
+    expect(deleteMessage()).toBe("Note deleted.");
+    expect(deleteButton.disabled).toBe(true);
+  });
+
+  it("deletes nothing and says so when the note was changed elsewhere since it was loaded", async () => {
+    const { deleteButton, throwAway, notes, settle, deleteMessage } = await openNote();
+    notes.text = "The wheel is still.";
+    deleteButton.click();
+    deleteButton.click();
+    await settle();
+    expect(throwAway).not.toHaveBeenCalled();
+    expect(deleteMessage()).toBe(`Couldn't delete: ${NOTE_CHANGED_BEFORE_DELETE}`);
+    expect(deleteButton.disabled).toBe(false);
+  });
+
+  it("deletes nothing when another note has taken the path", async () => {
+    const { deleteButton, throwAway, notes, settle, deleteMessage } = await openNote();
+    notes.makeAgain(LOADED);
+    deleteButton.click();
+    deleteButton.click();
+    await settle();
+    expect(throwAway).not.toHaveBeenCalled();
+    expect(deleteMessage()).toBe(`Couldn't delete: ${NOTE_CHANGED_BEFORE_DELETE}`);
+  });
+
+  it("keeps what was typed in the box when the note is deleted", async () => {
+    const { deleteButton, type, box, settle } = await openNote();
+    type(TYPED);
+    deleteButton.click();
+    deleteButton.click();
+    await settle();
+    expect(box.value).toBe(TYPED);
+  });
+
+  it("can't delete while a save runs", async () => {
+    const { deleteButton, type, saveButton, settle } = await openNote();
+    type(TYPED);
+    saveButton.click();
+    expect(deleteButton.disabled).toBe(true);
+    await settle();
+    expect(deleteButton.disabled).toBe(false);
+  });
+
+  it("has nothing to delete while the note is gone from the start", async () => {
+    const { deleteButton } = await openNote({ text: null });
+    expect(deleteButton.disabled).toBe(true);
   });
 
   it("saves with Ctrl + Enter and Cmd + Enter, and not with Enter alone", async () => {
@@ -281,7 +342,7 @@ describe("NotePage", () => {
     page.closed();
     expect(notes.changedListeners.size).toBe(0);
     expect(notes.goneListeners.size).toBe(0);
-    expect(stopHearingSaves).toHaveBeenCalledOnce();
+    expect(stopHearingSaves).toHaveBeenCalledTimes(2);
   });
 
   it("opens a note with Windows line endings with its lines in the box and nothing to save", async () => {
