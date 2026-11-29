@@ -3,6 +3,7 @@ import { noteSection } from "../../../../src/obsidian/interface/sections/note-se
 import { NoNotePage } from "../../../../src/note-page/no-note-page";
 import { NoteDrafts } from "../../../../src/note-editing/note-drafts";
 import { NotePage } from "../../../../src/note-page/note-page";
+import type { NoteTrash } from "../../../../src/note-editing/note-trash";
 import type { NoteSaver } from "../../../../src/note-editing/note-saver";
 import { Drafts } from "../../../../src/session-notes/drafts/drafts";
 import { obsidianDocument } from "../../../stubs/obsidian-dom";
@@ -12,7 +13,7 @@ import { fakeMentionNotes, NO_MENTIONS } from "../../../note-page/fake-mention-n
 
 function made(path: string | null) {
   const texts = { read: vi.fn(async () => "The wheel turns."), onChanged: () => () => {}, onGone: () => () => {} };
-  const needs = { texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: {} as NoteSaver, actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
+  const needs = { texts, drafts: new NoteDrafts(new Drafts({}, () => {})), saver: {} as NoteSaver, trash: { fileAt: () => null, trash: vi.fn() } as unknown as NoteTrash, actions: { openRow: vi.fn(), openLink: vi.fn() }, mentionNotes: fakeMentionNotes(NO_MENTIONS).notes, pauses: AT_ONCE_PAUSES, isCampaignNote: () => true, openInEditor: vi.fn() };
   const root = obsidianDocument().createElement("div");
   const page = noteSection(needs)(root, vi.fn(), path, vi.fn());
   page.load();

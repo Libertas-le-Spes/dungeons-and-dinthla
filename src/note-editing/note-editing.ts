@@ -34,6 +34,7 @@ export class NoteEditing {
   private readonly work = new PendingWork();
   private base: string | null = null;
   private open = true;
+  private held = false;
 
   constructor(
     private readonly path: string,
@@ -61,9 +62,18 @@ export class NoteEditing {
     return this.work.settled();
   }
 
+  get loadedText(): string | null {
+    return this.base;
+  }
+
   get unsaved(): boolean {
     if (this.base === null) return false;
     return this.box.text !== this.base;
+  }
+
+  hold(held: boolean): void {
+    this.held = held;
+    this.savingChanged();
   }
 
   focus(): void {
@@ -162,7 +172,7 @@ export class NoteEditing {
   }
 
   private savingChanged(): void {
-    this.box.setSaving(this.needs.drafts.isSaving(this.path));
+    this.box.setSaving(this.held || this.needs.drafts.isSaving(this.path));
   }
 
   private changedSinceLoaded(): void {
@@ -191,7 +201,7 @@ export class NoteEditing {
   private async save(): Promise<void> {
     const drafts = this.needs.drafts;
     const base = this.base;
-    if (base === null || drafts.isSaving(this.path) || this.box.text === base) return;
+    if (base === null || this.held || drafts.isSaving(this.path) || this.box.text === base) return;
     const draft = { base, text: this.box.text };
     drafts.keep(this.path, draft);
     try {

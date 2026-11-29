@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { NoteDrafts } from "../../src/note-editing/note-drafts";
 import { NotePage } from "../../src/note-page/note-page";
+import { NoteTrash } from "../../src/note-editing/note-trash";
 import { NoteSaver } from "../../src/note-editing/note-saver";
 import { Drafts } from "../../src/session-notes/drafts/drafts";
 import { IN_THE_NOTES } from "../../src/characters/pages/mentions-panel";
@@ -42,6 +43,7 @@ async function open({ path, mentions }: Opened) {
     texts: notes.texts,
     drafts: new NoteDrafts(new Drafts({}, () => {})),
     saver: new NoteSaver(notes.store),
+    trash: new NoteTrash(notes.store, { throwAway: vi.fn(async () => {}), throwsAwayForGood: () => false }),
     actions,
     mentionNotes: mentioned.notes, pauses: AT_ONCE_PAUSES,
     isCampaignNote: () => true,

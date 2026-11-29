@@ -326,6 +326,7 @@ export class ObsidianFeatures {
       }, OBSIDIAN_SYNTAX),
       note: noteSection({
         ...sessionNotes.wholeText,
+        trash: sessionNotes.noteTrash,
         actions,
         mentionNotes,
         pauses: OBSIDIAN_PAUSES,
